@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { SUPABASE_URL, SUPABASE_ANON_KEY, VAPID_PUBLIC_KEY } from "./config.js";
+import { planView, licenseState } from "./billing.js";
 import { newFamilyKeys, unlockFamilyKey, openSealed, rememberKey, recallKey, forgetKeys } from "./crypto.js";
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -47,6 +48,11 @@ async function init() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   const { data } = await sb.auth.getSession();
   state.user = data.session?.user ?? null;
+  const pago = new URLSearchParams(location.search).get("pago");
+  if (pago) {
+    history.replaceState(null, "", location.pathname);
+    toast(pago === "ok" ? "¡Gracias! Estamos confirmando tu pago, en un momento se actualiza tu plan." : "El pago no se completó.");
+  }
   route();
 }
 
@@ -60,6 +66,7 @@ async function route() {
   if (!state.family) return createFamilyView();
   state.key = state.key || (await recallKey(state.family.id));
   if (!state.key) return unlockView();
+  if (licenseState(state.family).blocked) return openPlan(false);
   return homeView();
 }
 
@@ -151,19 +158,25 @@ async function homeView() {
   subscribeRealtime();
   const f = state.family;
   const left = Math.ceil((new Date(f.license_until) - Date.now()) / 86400000);
-  const planNames = { trial: "Prueba gratis", premium: "Premium", familia: "Familia", familia_grande: "Familia Grande", expired: "Vencido" };
+  const planNames = { trial: "Prueba gratis", premium: "Premium", familia: "Familia", familia_grande: "Familia Grande", expired: "Vencido", cortesia: "Cortesía" };
 
   const list = state.devices.length
     ? el("div", { class: "grid" }, state.devices.map(deviceCard))
     : el("div", { class: "card" }, el("p", {}, "Todavía no agregaste ningún celular."));
 
   show(
-    el("div", { class: "spread" }, el("h1", {}, f.name), el("span", { class: left > 3 ? "pill ok" : "pill bad" },
-      `${planNames[f.plan] || f.plan} · ${left > 0 ? `${left} días` : "vencido"}`)),
+    el("div", { class: "spread" }, el("h1", {}, f.name), el("button", { class: "link", onclick: () => openPlan(true) },
+      f.plan === "cortesia" ? el("span", { class: "pill ok" }, "Cortesía · siempre activa")
+        : el("span", { class: left > 3 ? "pill ok" : "pill bad" },
+          `${planNames[f.plan] || f.plan} · ${left > 0 ? `${left} días` : "vencido"}`))),
     list,
     el("div", { class: "row", style: "margin-top:8px" },
       el("button", { onclick: addDeviceView }, "Agregar celular"),
       pushButton()));
+}
+
+function openPlan(canGoBack) {
+  planView({ sb, el, show, toast, busy, state, back: canGoBack ? homeView : null });
 }
 
 function deviceCard(d) {
