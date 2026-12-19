@@ -240,25 +240,49 @@ async function loadEvents(d, kinds, limit = 150) {
 }
 
 const ALERT_TITLES = { imagen_explicita: "Imagen para adultos en pantalla", imagen_sugerente: "Imagen sugerente en pantalla",
-  texto: "Palabras o búsqueda explícita", riesgo: "Posible acoso o pedido de fotos" };
+  texto: "Palabras o búsqueda sexual", riesgo: "Posible grooming: alguien pide fotos, secretos o verse",
+  amenaza: "Amenaza, chantaje o lo animan a hacerse daño", acoso: "Posible acoso (bullying)", insulto: "Malas palabras o insultos" };
+const ALERT_ADVICE = {
+  riesgo: "Hablá con tu hijo con calma y sin regañar: no está en problemas. No borren nada, guardá capturas. Si es un adulto o un desconocido, bloquealo y denuncialo ante el Ministerio Público.",
+  amenaza: "Hablalo hoy mismo con tu hijo. Si lo chantajean con fotos, no paguen ni manden nada: guardá las pruebas y denuncialo. Si lo animan a hacerse daño, buscá apoyo del colegio o de un profesional.",
+  acoso: "Preguntale cómo se siente en ese grupo. Si se repite, guardá capturas y hablalo con el colegio.",
+  insulto: "Es común entre amigos a esta edad. Si se vuelve frecuente o es contra él, vale la pena platicar sobre respeto.",
+};
+const SEVERITY = { critical: ["Urgente", "bad"], warning: ["Revisar", ""], info: ["Para saber", "ok"] };
+const FILTERS = [["todas", "Todas"], ["critical", "Urgentes"], ["warning", "Revisar"], ["info", "Para saber"]];
+
+function alertCard(e) {
+  const p = e.p || {};
+  if (e.kind === "status") return el("div", { class: "ev" }, el("div", { class: "when" }, fmt(e.occurred_at)), statusText(p.event));
+  const [sevLabel, sevClass] = SEVERITY[e.severity] || SEVERITY.info;
+  const who = p.typed_by_child === true ? "Lo escribió tu hijo" : p.typed_by_child === false ? "Lo recibió tu hijo" : null;
+  return el("div", { class: e.severity === "critical" ? "alert-crit" : "ev" },
+    el("div", { class: "when" }, `${fmt(e.occurred_at)} · ${p.app || ""}`),
+    el("div", { class: "row", style: "gap:6px;margin:4px 0" }, el("span", { class: "pill " + sevClass }, sevLabel), who && el("span", { class: "pill" }, who)),
+    el("h3", {}, ALERT_TITLES[p.type] || "Alerta"),
+    p.thumb && el("img", { class: "thumb", alt: "Miniatura difuminada de la pantalla", src: "data:image/jpeg;base64," + p.thumb }),
+    p.term && el("p", { class: "small" }, "Detectado: ", el("b", {}, p.term)),
+    p.from && el("p", { class: "small" }, "De: " + p.from),
+    p.text && el("p", { class: "msgline small muted" }, p.text),
+    ALERT_ADVICE[p.type] && el("p", { class: "small" }, "Sugerencia: " + ALERT_ADVICE[p.type]));
+}
 
 async function renderTab(d, tab) {
   if (tab === "alertas") {
     const evs = await loadEvents(d, ["alert", "status"]);
     if (!evs.length) return [el("p", { class: "muted" }, "Sin alertas. ¡Buenas noticias!")];
-    return evs.map((e) => {
-      const p = e.p || {};
-      if (e.kind === "status") return el("div", { class: "ev" }, el("div", { class: "when" }, fmt(e.occurred_at)),
-        statusText(p.event));
-      return el("div", { class: e.severity === "critical" ? "alert-crit" : "ev" },
-        el("div", { class: "when" }, `${fmt(e.occurred_at)} · ${p.app || ""}`),
-        el("h3", {}, ALERT_TITLES[p.type] || "Alerta"),
-        p.thumb && el("img", { class: "thumb", alt: "Miniatura difuminada de la pantalla", src: "data:image/jpeg;base64," + p.thumb }),
-        p.term && el("p", { class: "small" }, "Detectado: ", el("b", {}, p.term)),
-        p.text && el("p", { class: "msgline small muted" }, p.text),
-        p.from && el("p", { class: "small" }, "De: " + p.from),
-        p.type === "riesgo" && el("p", { class: "small" }, "Sugerencia: hablá con tu hijo con calma. Si alguien le pide fotos o secretos, guardá las pruebas y denuncialo."));
-    });
+    const count = (f) => evs.filter((e) => e.kind === "alert" && e.severity === f).length;
+    const list = el("div");
+    const chips = el("div", { class: "tabs", role: "tablist", "aria-label": "Filtrar por gravedad" });
+    const paint = (f) => {
+      state.alertFilter = f;
+      chips.replaceChildren(...FILTERS.map(([id, label]) => el("button", { role: "tab", "aria-selected": String(id === f), onclick: () => paint(id) },
+        id === "todas" ? label : `${label} (${count(id)})`)));
+      const shown = f === "todas" ? evs : evs.filter((e) => e.kind === "alert" && e.severity === f);
+      list.replaceChildren(...(shown.length ? shown.map(alertCard) : [el("p", { class: "muted" }, "Nada en esta categoría.")]));
+    };
+    paint(state.alertFilter || "todas");
+    return [chips, list];
   }
   if (tab === "mensajes") {
     const evs = await loadEvents(d, ["message"], 200);
