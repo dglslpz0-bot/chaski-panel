@@ -78,7 +78,8 @@ function loginView() {
     const mode = e.submitter?.dataset.mode;
     await busy(e.submitter, async () => {
       const fn = mode === "signup" ? sb.auth.signUp.bind(sb.auth) : sb.auth.signInWithPassword.bind(sb.auth);
-      const { data, error } = await fn({ email: email.value.trim(), password: pass.value });
+      const { data, error } = await fn({ email: email.value.trim(), password: pass.value,
+        options: { emailRedirectTo: location.origin + location.pathname } });
       if (error) throw error;
       if (mode === "signup" && !data.session) { toast("Te mandamos un correo para confirmar la cuenta."); return; }
       state.user = data.user; route();
