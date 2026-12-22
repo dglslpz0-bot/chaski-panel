@@ -160,3 +160,78 @@ export function legacyScreenText(events) {
   }
   return out.reverse();
 }
+
+/** Próximo modo que va a empezar, dentro de una semana: { mode, start } o null. */
+export function nextMode(modes, now = new Date()) {
+  let best = null;
+  for (const m of modes || []) {
+    if (!m.enabled || m.from === m.to) continue;
+    for (let i = 0; i <= 7; i++) {
+      const d = new Date(now); d.setDate(d.getDate() + i);
+      if (!m.days.includes(d.getDay() || 7)) continue;
+      d.setHours(...m.from.split(":").map(Number), 0, 0);
+      if (d <= now) continue;
+      if (!best || d < best.start) best = { mode: m, start: d };
+      break;
+    }
+  }
+  return best;
+}
+
+const mins = (hm) => { const [h, m] = hm.split(":").map(Number); return h * 60 + m; };
+
+/** Franjas de los modos encendidos en un día, en minutos desde la medianoche: [{ mode, from, to }] */
+export function modeBands(modes, day) {
+  const out = [];
+  const wd = new Date(day + "T12:00:00").getDay() || 7, before = wd === 1 ? 7 : wd - 1;
+  for (const mode of modes || []) {
+    if (!mode.enabled || mode.from === mode.to) continue;
+    const from = mins(mode.from), to = mins(mode.to);
+    if (to > from) { if (mode.days.includes(wd)) out.push({ mode, from, to }); continue; }
+    if (to > 0 && mode.days.includes(before)) out.push({ mode, from: 0, to });
+    if (mode.days.includes(wd)) out.push({ mode, from, to: 1440 });
+  }
+  return out;
+}
+
+/**
+ * Límite de hoy en segundos (con los minutos extra que ya se dieron) o null si no hay.
+ * extras: los args de los comandos add_time. pkg vacío = todo el teléfono.
+ */
+export function limitToday(limits, extras, day, pkg = "") {
+  const rule = pkg ? limits?.apps?.find((a) => a.package === pkg) : limits?.total;
+  const weekend = [0, 6].includes(new Date(day + "T12:00:00").getDay());
+  const base = weekend ? rule?.weekend : rule?.week;
+  if (base == null) return null;
+  return (base + (extras || []).filter((x) => x?.day === day && (x.package || "") === pkg).reduce((n, x) => n + x.minutes, 0)) * 60;
+}
+
+/** El lugar guardado donde cae una ubicación, o null. */
+export function placeAt(places, lat, lng) {
+  const r = Math.PI / 180;
+  const dist = (p) => 12742000 * Math.asin(Math.sqrt(Math.sin((p.lat - lat) * r / 2) ** 2
+    + Math.cos(lat * r) * Math.cos(p.lat * r) * Math.sin((p.lng - lng) * r / 2) ** 2));
+  return (places || []).filter((p) => dist(p) <= p.radius).sort((a, b) => dist(a) - dist(b))[0] || null;
+}
+
+/** Tareas que el hijo marcó hoy y todavía nadie aprobó. */
+export function pendingTasks(statusEvents, extras, day) {
+  const seen = new Set((extras || []).filter((x) => x?.day === day && x.task).map((x) => x.task));
+  return statusEvents.map((e) => e.p).filter((p) => p?.event === "task_done" && p.day === day && !seen.has(p.task) && seen.add(p.task));
+}
+
+/** ¿Es el chat del que habla una alerta? */
+export const sameChat = (alert, chat) => !!alert?.from && alert.app === chat.app && strip(cleanTitle(alert.from)) === strip(chat.name);
+export const matches = (chat, q) => { const s = strip(q); return !s || strip(chat.name).includes(s) || chat.messages.some((m) => strip(m.text).includes(s)); };
+
+/** Un sitio visitado en palabras: { host, text } */
+export function describeSite(raw) {
+  const url = /^[a-z]+:\/\//i.test(raw) ? raw : "https://" + raw;
+  try {
+    const u = new URL(url), host = u.hostname.replace(/^(www|m)\./, "");
+    const q = u.searchParams.get("q") || u.searchParams.get("search_query");
+    let path = u.pathname;
+    try { path = decodeURIComponent(path); } catch { /* dirección mal escrita */ }
+    return { host, text: q ? `Buscó: ${q}` : path === "/" ? "Página principal" : path.slice(1).replace(/[_/]+/g, " ").trim() };
+  } catch { return { host: raw, text: "" }; }
+}
