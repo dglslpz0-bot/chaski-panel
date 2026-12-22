@@ -1,4 +1,6 @@
 // Pantalla de plan y pago (Recurrente). Todo el cobro pasa por la función "billing" del servidor.
+import { el, button, card, pill, choice, note, field, busy, toast, backHead } from "./kit.js";
+
 const PLANS = [
   { id: "premium", name: "Premium", phones: "1 a 2 celulares", month: 9.99, year: 99 },
   { id: "familia", name: "Familia", phones: "3 a 6 celulares", month: 15, year: 149 },
@@ -14,12 +16,22 @@ export function licenseState(f) {
   return { days, blocked, grace: !blocked && days <= 0 };
 }
 
-export function planView({ sb, el, show, toast, busy, state, back }) {
+const NAMES = { trial: "Prueba gratis", premium: "Premium", familia: "Familia", familia_grande: "Familia Grande", expired: "Vencido", cortesia: "Cortesía" };
+const day = (d) => new Date(d).toLocaleDateString("es-GT", { day: "numeric", month: "long", year: "numeric" });
+/** El plan en una línea, para Ajustes. */
+export function planText(f) {
+  const { days } = licenseState(f), name = NAMES[f.plan] || f.plan;
+  if (f.plan === "cortesia") return "Cortesía, activo siempre";
+  if (days <= 0) return `${name}, vencido`;
+  return f.sub_status === "active" && !f.sub_cancel_at_period_end ? `${name}, se renueva el ${day(f.license_until)}` : `${name}, hasta el ${day(f.license_until)}`;
+}
+
+export function planView({ sb, show, state, back, logout }) {
   const f = state.family;
   const ls = licenseState(f);
   let interval = f.billing_interval || "month";
   let extra = f.extra_devices || 0;
-  const body = el("div");
+  const body = el("div", { class: "stack" });
 
   async function call(payload) {
     const { data, error } = await sb.functions.invoke("billing", { body: { family_id: f.id, ...payload } });
@@ -37,48 +49,43 @@ export function planView({ sb, el, show, toast, busy, state, back }) {
       const ex = p.id === "familia_grande" ? extra * (interval === "month" ? p.extraMonth : p.extraYear) : 0;
       const current = f.plan === p.id && f.sub_status === "active" && (f.billing_interval || "month") === interval
         && (p.id !== "familia_grande" || (f.extra_devices || 0) === extra);
-      const extraInput = p.id === "familia_grande" && el("div", {},
-        el("label", { for: "extra" }, "Celulares extra arriba de 10"),
+      const extraBox = p.id === "familia_grande" && el("div", { class: "stack" }, field("Celulares extra arriba de 10",
         el("input", { id: "extra", type: "number", min: 0, max: 90, value: extra,
-          onchange: (e) => { extra = Math.max(0, Math.min(90, parseInt(e.target.value) || 0)); render(); } }),
-        el("p", { class: "muted small" }, `${usd(interval === "month" ? p.extraMonth : p.extraYear)} por cada uno al ${interval === "month" ? "mes" : "año"}.`));
-      return el("div", { class: "card" },
-        el("div", { class: "spread" }, el("h2", {}, p.name), current && el("span", { class: "pill ok" }, "Tu plan")),
-        el("p", { class: "muted" }, p.phones + (p.id === "familia_grande" && extra ? ` + ${extra}` : "")),
-        el("p", { style: "font-size:26px;font-weight:700;margin:6px 0" }, usd(+(base + ex).toFixed(2)),
-          el("span", { class: "muted small" }, interval === "month" ? " al mes" : " al año")),
-        interval === "year" && el("p", { class: "small", style: "color:var(--teal)" }, `Ahorrás ${usd(+(p.month * 12 - p.year + (p.id === "familia_grande" ? extra * (p.extraMonth * 12 - p.extraYear) : 0)).toFixed(2))} al año`),
-        extraInput,
-        el("button", { style: "margin-top:10px", disabled: current, onclick: (e) => busy(e.target, async () => {
+          onchange: (e) => { extra = Math.max(0, Math.min(90, parseInt(e.target.value) || 0)); render(); } })),
+        el("p", { class: "s" }, `${usd(interval === "month" ? p.extraMonth : p.extraYear)} por cada uno al ${interval === "month" ? "mes" : "año"}.`));
+      return card(
+        el("div", { class: "ends" }, el("h2", {}, p.name), current && pill("Tu plan", "ok")),
+        el("div", {}, el("div", { class: "price" }, usd(+(base + ex).toFixed(2)), el("span", { class: "s" }, interval === "month" ? " al mes" : " al año")),
+          el("div", { class: "s" }, p.phones + (p.id === "familia_grande" && extra ? ` + ${extra}` : "")),
+          interval === "year" && el("b", { class: "small" }, `Ahorrás ${usd(+(p.month * 12 - p.year + (p.id === "familia_grande" ? extra * (p.extraMonth * 12 - p.extraYear) : 0)).toFixed(2))} al año`)),
+        extraBox,
+        button(current ? "Plan actual" : f.sub_status === "active" ? "Cambiar a este plan" : "Pagar con tarjeta", (e) => busy(e.currentTarget, async () => {
           const r = await call({ action: "checkout", plan: p.id, interval, extra_devices: p.id === "familia_grande" ? extra : 0 });
           location.href = r.checkout_url;
-        }) }, current ? "Plan actual" : f.sub_status === "active" ? "Cambiar a este plan" : "Pagar con tarjeta"));
+        }), { disabled: current, kind: current ? "sec" : "" }));
     });
 
-    const sub = f.recurrente_subscription_id && ["active", "past_due"].includes(f.sub_status) && el("div", { class: "card" },
-      el("h3", {}, "Tu suscripción"),
+    const sub = f.recurrente_subscription_id && ["active", "past_due"].includes(f.sub_status) && card(
+      el("h2", {}, "Tu suscripción"),
       el("p", {}, f.sub_cancel_at_period_end
-        ? `No se va a renovar. Seguís protegido hasta el ${new Date(f.license_until).toLocaleDateString("es-GT")}.`
-        : `Se renueva sola el ${new Date(f.license_until).toLocaleDateString("es-GT")}.`),
-      f.sub_status === "past_due" && el("p", { class: "pill bad" }, "No pudimos cobrar la tarjeta. Recurrente lo va a reintentar."),
+        ? `No se va a renovar. Seguís protegido hasta el ${day(f.license_until)}.` : `Se renueva sola el ${day(f.license_until)}.`),
+      f.sub_status === "past_due" && el("div", { class: "card soft-urgent" }, "No pudimos cobrar la tarjeta. Recurrente lo va a reintentar."),
       f.sub_cancel_at_period_end
-        ? el("button", { onclick: (e) => busy(e.target, async () => { await call({ action: "resume" }); f.sub_cancel_at_period_end = false; toast("Listo, se va a renovar."); render(); }) }, "Volver a activar la renovación")
-        : el("button", { class: "ghost", onclick: (e) => busy(e.target, async () => { await call({ action: "cancel" }); f.sub_cancel_at_period_end = true; toast("Cancelada. No se te va a cobrar otra vez."); render(); }) }, "Cancelar la renovación"));
+        ? button("Volver a activar la renovación", (e) => busy(e.currentTarget, async () => { await call({ action: "resume" }); f.sub_cancel_at_period_end = false; toast("Listo, se va a renovar."); render(); }))
+        : button("Cancelar la renovación", (e) => busy(e.currentTarget, async () => { await call({ action: "cancel" }); f.sub_cancel_at_period_end = true; toast("Cancelada. No se te va a cobrar otra vez."); render(); }), { kind: "clear" }));
 
     body.replaceChildren(...[
-      el("div", { class: "spread" }, el("h1", {}, "Tu plan"), back && el("button", { class: "ghost", onclick: back }, "Volver")),
-      ls.blocked && el("div", { class: "card alert-crit" }, el("h3", {}, "Tu suscripción venció"),
+      ls.blocked && el("div", { class: "card soft-urgent" }, el("h2", {}, "Tu suscripción venció"),
         el("p", {}, "Los bloqueos del celular se quitaron y ya no llegan alertas. Elegí un plan para volver a proteger a tu familia.")),
-      ls.grace && el("div", { class: "card alert-crit" }, el("p", {}, "Tu plan venció. Tenés unos días de gracia antes de que se apague la protección.")),
-      f.plan === "cortesia" && el("div", { class: "card" }, el("p", {}, "Tu cuenta es de cortesía: está activa siempre, con hasta 10 celulares y sin pagos.")),
-      f.plan === "trial" && !ls.blocked && el("p", { class: "muted" }, `Estás en la prueba gratis: te quedan ${Math.max(ls.days, 0)} días. Todos los planes tienen todas las funciones.`),
+      ls.grace && el("div", { class: "card soft-urgent" }, "Tu plan venció. Tenés unos días de gracia antes de que se apague la protección."),
+      f.plan === "cortesia" && card(el("p", {}, "Tu cuenta es de cortesía: está activa siempre, con hasta 10 celulares y sin pagos.")),
+      f.plan === "trial" && !ls.blocked && note(`Estás en la prueba gratis: te quedan ${Math.max(ls.days, 0)} días. Todos los planes tienen todas las funciones.`),
       sub,
-      el("div", { class: "tabs", role: "tablist" },
-        [["month", "Mensual"], ["year", "Anual (2 meses gratis)"]].map(([id, label]) =>
-          el("button", { role: "tab", "aria-selected": String(id === interval), onclick: () => { interval = id; render(); } }, label))),
-      el("div", { class: "grid" }, cards),
-      el("p", { class: "muted small" }, "El pago lo procesa Recurrente con tarjeta de crédito o débito. Podés cancelar cuando querás desde aquí.")].filter(Boolean));
+      choice([["month", "Mensual"], ["year", "Anual, 2 meses gratis"]], interval, { label: "Forma de pago", kind: "seg-pick", onpick: (v) => { interval = v; render(); } }).node,
+      ...cards,
+      note("El pago lo procesa Recurrente con tarjeta de crédito o débito. Podés cancelar cuando querás desde aquí."),
+      !back && button("Cerrar sesión", logout, { kind: "clear" })].filter(Boolean));
   }
   render();
-  show(body);
+  show(back ? backHead("Tu plan", back) : el("header", { class: "head" }, el("h1", {}, "Tu plan")), body);
 }
