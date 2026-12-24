@@ -8,12 +8,12 @@ export const NEEDS = "0.3.0"; // versión de la app que entiende estas funciones
 // ---------- lugares y tareas: cifrados para el teléfono y para la familia ----------
 const PRIVATE_COLS = "private_family,private_device,private_for";
 
-/** { places: [...], tasks: [...] } de un celular. Si el teléfono tiene llave nueva, se lo vuelve a cifrar. */
+/** { places: [...], tasks: [...], errors: [...] } de un celular. Si el teléfono tiene llave nueva, se lo vuelve a cifrar. */
 export async function loadPrivate(ui, d) {
   const { data: pol, error } = await ui.sb.from("policies").select(PRIVATE_COLS).eq("device_id", d.id).single();
   if (error) throw error;
-  if (!pol.private_family) return { places: [], tasks: [] };
-  const data = { places: [], tasks: [], ...(await openSealed(ui.state.key, pol.private_family)) };
+  if (!pol.private_family) return { places: [], tasks: [], errors: [] };
+  const data = { places: [], tasks: [], errors: [], ...(await openSealed(ui.state.key, pol.private_family)) };
   if (d.public_key && pol.private_for !== d.public_key) await writePrivate(ui, d, data);
   return data;
 }
@@ -34,6 +34,13 @@ async function changePrivate(ui, d, change) {
   await writePrivate(ui, d, data);
   return data;
 }
+
+/** Marca o desmarca una alerta como error. Va cifrado; el teléfono lo usa para no repetir ese caso. */
+export const markError = (ui, d, e, on) => changePrivate(ui, d, (x) => {
+  const p = e.p || {};
+  x.errors = x.errors.filter((y) => y.id !== e.id);
+  if (on) x.errors = [...x.errors, { id: e.id, pkg: p.pkg || "", case: p.case || "", sig: p.sig || "", at: Date.now() }].slice(-150);
+});
 
 export const notReady = (d, what) => !versionAtLeast(d.app_version, NEEDS) &&
   el("div", { class: "card soft-urgent" }, `Este celular tiene Chaski ${d.app_version || "?"}. ${what} cuando tenga la versión ${NEEDS}.`);

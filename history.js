@@ -235,3 +235,12 @@ export function describeSite(raw) {
     return { host, text: q ? `Buscó: ${q}` : path === "/" ? "Página principal" : path.slice(1).replace(/[_/]+/g, " ").trim() };
   } catch { return { host: raw, text: "" }; }
 }
+
+// ---------- alertas ----------
+/** Solo direcciones web normales; cualquier otra cosa (javascript:, intent:...) no se muestra como enlace. */
+export function safeLink(s) {
+  try { const u = new URL(s); return ["https:", "http:"].includes(u.protocol) && !u.username && !u.password ? u.href : null; } catch { return null; }
+}
+/** De 0 a 100. Las versiones anteriores mandaban cada clase por separado. */
+export const sureOf = (p) => p.score ?? Math.min(100, Math.floor(100 * (p.type === "imagen_sugerente" ? p.sexy || 0 : (p.porn || 0) + (p.hentai || 0))));
+export const sureText = (n) => `${n >= 92 ? "Alta" : n >= 80 ? "Media" : "Baja"} (${n} de 100). Se puede equivocar.`;
