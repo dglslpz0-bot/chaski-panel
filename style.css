@@ -28,7 +28,7 @@ p{margin:0}
 
 button,.btn{font:inherit;font-weight:700;border:0;border-radius:14px;min-height:48px;padding:0 18px;cursor:pointer;background:var(--teal);color:#fff;display:inline-flex;align-items:center;justify-content:center;gap:8px;touch-action:manipulation}
 button.sec{background:var(--mid);color:var(--ink)}
-button.line{background:#fff;color:var(--ink);border:1.5px solid var(--ink)}
+button.line,.btn.line{background:#fff;color:var(--ink);border:1.5px solid var(--ink)}
 button.clear{background:transparent;color:var(--ink);border:1.5px solid var(--ink)}
 button.dash{background:transparent;color:var(--teal);border:1.5px dashed var(--teal)}
 button.danger{background:var(--urgent);color:#fff}
@@ -168,3 +168,8 @@ details .more{display:flex;flex-direction:column;gap:12px;padding-top:12px}
   main.with-nav{padding-bottom:32px}
   #toast{bottom:24px}
 }
+.facts{margin:0;display:flex;flex-direction:column;gap:10px}
+.facts dt{font-size:14px;color:var(--soft)}
+.facts dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.quote.link{word-break:break-all;user-select:all}
+a.btn{text-decoration:none}

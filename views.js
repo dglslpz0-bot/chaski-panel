@@ -1,7 +1,8 @@
 // Alertas, mensajes por contacto y uso de apps y sitios.
 import { groupByContact, byDay, legacyScreenText, usageOfDay, dayKey, modeBands, limitToday, sameChat, matches, describeSite } from "./history.js";
 import { el, icon, button, card, tile, item, pill, note, busy, toast, choice, face, bar, ribbon, legend, toSegs, appColors, appTile, fmt, fmtTime, fmtLong, minuteOf } from "./kit.js";
-import { loadExtras } from "./extras.js";
+import { loadExtras, loadPrivate, markError } from "./extras.js";
+import { safeLink, sureText, sureOf } from "./history.js";
 
 const shift = (days) => { const d = new Date(); d.setDate(d.getDate() + days); return dayKey(d); };
 const fmtDay = (key) => {
@@ -16,22 +17,29 @@ export const whenText = (t) => { const k = dayKey(t); return k === shift(0) ? fm
 export const lastLine = (d, c) => (c.last.out ? `${d.child_name}: ` : c.last.from !== c.name ? `${c.last.from}: ` : "") + c.last.text;
 
 // ---------- alertas ----------
-const TITLES = { imagen_explicita: "Imagen para adultos en pantalla", imagen_sugerente: "Imagen sugerente en pantalla",
+const isImage = (e) => /^imagen/.test(e.p?.type || "");
+const TITLES = { imagen_explicita: "Imagen para adultos en pantalla", imagen_sugerente: "Posible imagen sugerente",
   texto: "Palabras o búsqueda sexual", riesgo: "Alguien le pide fotos, secretos o verse",
   amenaza: "Amenaza, chantaje o lo animan a hacerse daño", acoso: "Posible acoso", insulto: "Malas palabras o insultos" };
-export const alertTitle = (e) => TITLES[e.p?.type] || "Alerta";
+/** La IA duda, o la alerta es de una versión que avisaba con una sola captura. */
+export const isPossible = (e) => isImage(e) && e.p.level !== "segura";
+export const alertTitle = (e) => e.p?.type === "imagen_explicita" && isPossible(e) ? "Posible imagen para adultos"
+  : e.p?.app_notice ? "Palabra sexual en un aviso de " + (e.p.app || "una app") : TITLES[e.p?.type] || "Alerta";
 const ADVICE = {
   riesgo: "Hablá con tu hijo con calma y sin regañar: no está en problemas. No borren nada, guardá capturas. Si es un adulto o un desconocido, bloquealo y denuncialo ante el Ministerio Público.",
   amenaza: "Hablalo hoy mismo con tu hijo. Si lo chantajean con fotos, no paguen ni manden nada: guardá las pruebas y denuncialo. Si lo animan a hacerse daño, buscá apoyo del colegio o de un profesional.",
   acoso: "Preguntale cómo se siente en ese grupo. Si se repite, guardá capturas y hablalo con el colegio.",
   insulto: "Es común entre amigos a esta edad. Si se vuelve frecuente o es contra él, vale la pena platicar sobre respeto.",
 };
-const isImage = (e) => /^imagen/.test(e.p?.type || "");
-
 export async function alertsView(ui, d) {
-  const evs = await ui.loadEvents(d, ["alert", "status"]);
-  const of = (s) => evs.filter((e) => e.kind === "alert" && e.severity === s);
-  const urgent = of("critical"), review = of("warning"), info = of("info"), status = evs.filter((e) => e.kind === "status");
+  // Los avisos del celular son más frecuentes: van aparte para que no desplacen a las alertas.
+  const [alerts, all, priv] = await Promise.all([ui.loadEvents(d, ["alert"]), ui.loadEvents(d, ["status"]), loadPrivate(ui, d)]);
+  const wrong = new Set(priv.errors.map((x) => x.id)), notif = {};
+  const status = all.filter((e) => { const m = /^notif_(opened|dismissed)$/.exec(e.p?.event || ""); if (m) notif[e.p.nid] = m[1]; return !m; });
+  for (const e of alerts) { e.wrong = wrong.has(e.id); e.notif = notif[e.p?.nid]; }
+  const ok = alerts.filter((e) => !e.wrong), maybe = (e) => e.severity === "critical" && isPossible(e);
+  const urgent = ok.filter((e) => e.severity === "critical" && !maybe(e)), review = ok.filter((e) => e.severity === "warning" || maybe(e));
+  const info = ok.filter((e) => e.severity === "info"), errors = alerts.filter((e) => e.wrong);
   const list = (title, rows, max = 6) => {
     if (!rows.length) return null;
     const box = el("div", { class: "list" }, rows.slice(0, max));
@@ -45,6 +53,7 @@ export async function alertsView(ui, d) {
     list("Otras urgentes", urgent.slice(1).map((e) => alertRow(ui, d, e, "urgent"))),
     list("Para revisar", review.map((e) => alertRow(ui, d, e, "sun-l"))),
     list("Para saber", info.map((e) => alertRow(ui, d, e, "plain"))),
+    list("Marcadas como error", errors.map((e) => alertRow(ui, d, e, "plain")), 3),
     list("Avisos del celular", status.map((e) => item({ title: statusText(e.p || {}), sub: whenText(e.occurred_at) })), 4),
   ];
 }
@@ -58,7 +67,7 @@ function urgentCard(ui, d, e) {
 /** Renglón que se abre para ver el detalle. */
 function alertRow(ui, d, e, tone) {
   return el("details", {}, el("summary", { class: "item" }, tile(icon(isImage(e) ? "image" : "chat"), tone),
-    el("div", { class: "grow" }, el("div", { class: "t" }, alertTitle(e)), el("div", { class: "s one" }, [whenText(e.occurred_at), e.p?.app, e.p?.from].filter(Boolean).join(" · "))), el("span", { class: "chev" }, icon("down", 18))),
+    el("div", { class: "grow" }, el("div", { class: "t" }, alertTitle(e)), el("div", { class: "s one" }, [whenText(e.occurred_at), e.p?.app, e.p?.from || e.p?.who || e.p?.site].filter(Boolean).join(" · "))), el("span", { class: "chev" }, icon("down", 18))),
   el("div", { class: "more" }, ...alertBody(ui, d, e)));
 }
 
@@ -67,12 +76,59 @@ function alertBody(ui, d, e) {
   const who = isImage(e) ? null : p.typed_by_child === true ? `Lo escribió ${d.child_name}` : p.from ? `De: ${p.from}` : p.typed_by_child === false ? `Lo recibió ${d.child_name}` : null;
   return [
     who && el("div", { class: "s" }, who),
+    ...(isImage(e) ? imageFacts(d, e) : [p.source === "notification" && el("div", { class: "s" }, notifText(d, e))]),
     p.thumb && el("img", { class: "thumb", alt: "Miniatura difuminada de la pantalla", src: "data:image/jpeg;base64," + p.thumb }),
     p.text && el("div", { class: "quote" }, p.text),
     p.term && el("div", { class: "s" }, "Lo que se detectó: ", el("b", {}, p.term)),
     ADVICE[p.type] && el("div", { class: "advice" }, icon("heart", 20), el("div", {}, el("b", {}, "Qué hacer"), el("div", {}, ADVICE[p.type]))),
+    p.screen_text && el("div", { class: "stack" }, el("div", { class: "s" }, "Texto que se veía en la pantalla:"), el("div", { class: "quote" }, p.screen_text)),
+    p.url && linkBox(p),
+    (isImage(e) || p.type === "texto" || p.type === "acoso") && errorButton(ui, d, e),
     p.from && button("Ver la conversación", () => ui.go("mensajes", { alert: p })),
   ].filter(Boolean);
+}
+
+/** Si solo llegó la notificación o si la abrió, cuando el celular lo pudo saber. */
+const notifText = (d, e) => (e.p.app_notice ? "Fue un aviso de la app, no un mensaje de alguien. " : "Llegó como notificación. ") +
+  (e.notif === "opened" ? `${d.child_name} la abrió.` : e.notif === "dismissed" ? `${d.child_name} la descartó sin abrirla.` : "No sabemos si la abrió.");
+
+const PLACES = { llamada: "Durante una llamada o videollamada", web: "En una página web", chat: "En un chat", app: "Dentro de la app" };
+
+/** Todo lo que ayuda a entender una imagen sin verla. Solo dice lo que el celular pudo leer. */
+function imageFacts(d, e) {
+  const p = e.p, facts = [["Qué tan segura está la IA", sureText(sureOf(p))]];
+  if (!p.place) return [factList(facts), el("p", { class: "s" }, `Esta alerta es de una versión anterior de Chaski, que avisaba con una sola captura y no guardaba más detalle. Puede ser un error.`)];
+  const n = p.notice;
+  facts.push(["Dónde", p.place === "llamada" && p.video ? "Durante una videollamada" : PLACES[p.place] || p.app],
+    p.place === "web" ? ["Página", [p.page_title, p.site].filter(Boolean).join(" · ") || "No se pudo leer"]
+      : [p.place === "app" ? "Cuenta" : "Con quién", p.who || "No se pudo leer"],
+    ["Cuánto tiempo", `${p.seconds < 60 ? `${p.seconds} segundos` : fmtLong(p.seconds)}, desde las ${fmtTime(p.since)} (${p.frames} revisiones)`]);
+  if (p.covered) facts.push(["Notificación", n ? `Había una encima: ${n.app}, ${n.title}${n.text ? ": " + n.text : ""}. Pudo ser eso lo que se detectó.` : "La cortina de notificaciones estaba abierta o había una encima."]);
+  return [factList(facts)];
+}
+const factList = (facts) => el("dl", { class: "facts" }, facts.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v))));
+
+/** El enlace no se carga solo: se copia o se abre cuando el papá lo toca. */
+function linkBox(p) {
+  const url = safeLink(p.url);
+  if (!url) return null;
+  const label = p.place === "app" ? "Perfil de la cuenta" : p.url_whole ? "Enlace de la página" : "Sitio (el navegador no mostró el enlace completo)";
+  return el("div", { class: "stack" }, el("div", { class: "s" }, label), el("div", { class: "quote link" }, url),
+    el("div", { class: "pair" }, button("Copiar", async () => {
+      try { await navigator.clipboard.writeText(url); toast("Enlace copiado."); } catch { toast("No se pudo copiar. Mantené presionado el enlace."); }
+    }, { kind: "sec" }), el("a", { class: "btn line", href: url, target: "_blank", rel: "noopener noreferrer nofollow", referrerpolicy: "no-referrer" }, "Abrir")),
+    el("p", { class: "s" }, "Si lo que aparece es de un menor de edad, no lo guardés ni lo compartás: denuncialo."));
+}
+
+function errorButton(ui, d, e) {
+  if (e.wrong) return button("Ya no es error", (ev) => busy(ev.currentTarget, async () => { await markError(ui, d, e, false); ui.go("alertas"); }), { kind: "text" });
+  return button("Fue un error", (ev) => busy(ev.currentTarget, async () => {
+    await markError(ui, d, e, true);
+    toast(!e.p.sig && !e.p.case ? "Marcada como error."
+      : isImage(e) ? "Marcada. Con esa pantalla o ese contacto vamos a ser más exigentes, sin dejar de revisar."
+      : "Marcada. Esa palabra de esa persona ya no te va a avisar.");
+    ui.go("alertas");
+  }), { kind: "line" });
 }
 
 function statusText({ event: ev, title, minutes }) {

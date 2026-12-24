@@ -2,7 +2,7 @@
 import { usageOfDay, groupByContact, dayKey, nextMode, modeBands, limitToday, placeAt, pendingTasks, versionAtLeast } from "./history.js";
 import { el, icon, button, card, tile, item, bar, ribbon, legend, toSegs, appColors, face, fmtTime, fmtHm, fmtLong, ago, daysText, modeLook, minuteOf, busy } from "./kit.js";
 import { loadPrivate, loadExtras, mapView } from "./extras.js";
-import { alertTitle, whenText, lastLine } from "./views.js";
+import { alertTitle, isPossible, whenText, lastLine } from "./views.js";
 import { NEEDS } from "./rules.js";
 
 export async function todayView(ui, d) {
@@ -29,8 +29,9 @@ export async function todayView(ui, d) {
       label: apps.length ? "A qué horas usó el celular hoy: " + apps.map((a) => `${a.name}, ${fmtLong(a.seconds)}`).join("; ") : "Hoy no ha usado el celular" }),
     legend(bands));
 
-  const worst = alerts.find((e) => e.severity === "critical") || alerts.find((e) => e.severity === "warning");
-  const urgent = worst?.severity === "critical";
+  const wrong = new Set(priv.errors.map((x) => x.id)), open = alerts.filter((e) => !wrong.has(e.id));
+  const worst = open.find((e) => e.severity === "critical" && !isPossible(e)) || open.find((e) => e.severity !== "info");
+  const urgent = worst?.severity === "critical" && !isPossible(worst);
   const tasks = pendingTasks(status, extras, today);
   const last = places.find((e) => e.p?.lat != null), place = last && placeAt(priv.places, last.p.lat, last.p.lng);
   const chats = groupByContact(messages).slice(0, 2);
