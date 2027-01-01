@@ -222,7 +222,9 @@ async function homeView() {
 }
 
 const isOnline = (d) => d.last_seen && Date.now() - new Date(d.last_seen) < 5 * 60000;
-const problems = (d) => [!d.device_owner && "sin modo administrador", !d.accessibility_ok && "la IA está apagada", !d.notifications_ok && "los mensajes están apagados"].filter(Boolean);
+/** Desde la 0.4.0 se puede instalar sin cable: no ser administrador es una forma de instalarla, no una falla. */
+const noCable = (d) => !d.device_owner && versionAtLeast(d.app_version, "0.4.0");
+const problems = (d) => [!d.device_owner && !noCable(d) && "sin modo administrador", !d.accessibility_ok && "la IA está apagada", !d.notifications_ok && "los mensajes están apagados"].filter(Boolean);
 
 /** Quién es, si está en línea, y para cambiar de hijo cuando hay varios. */
 function deviceHead(d) {
@@ -344,7 +346,8 @@ function deviceSettings(d) {
       el("div", { class: "s" }, `Android ${d.android_version || "?"} · Chaski ${d.app_version || "?"} · batería ${d.battery ?? "?"}% · ${isOnline(d) ? "en línea" : "visto " + ago(d.last_seen)}`)),
       updateButton(d)),
     card(el("h2", {}, "Protección"),
-      check(d.device_owner, "Protegido contra desinstalar", "Sin modo administrador: lo pueden desinstalar"),
+      noCable(d) ? item({ lead: tile(icon("bell"), "sun"), title: "Instalada sin cable", sub: "Android deja quitarla. Te avisamos si lo intentan, si apagan algo o si el celular pasa 3 horas sin comunicarse." })
+        : check(d.device_owner, "Protegido contra desinstalar", "Sin modo administrador: lo pueden desinstalar"),
       check(d.accessibility_ok, "Revisión de pantalla activa", "La revisión de pantalla está apagada"),
       check(d.notifications_ok, "Mensajes activos", "Los mensajes están apagados"),
       (!d.accessibility_ok || !d.notifications_ok) && el("p", { class: "s" }, `Para arreglarlo, abrí Chaski en el celular de ${d.child_name} y tocá "Completar la configuración".`),
