@@ -26,6 +26,8 @@ async function openEvent(data) {
 function describe(data, p) {
   const who = data.child || "Tu hijo";
   if (data.kind === "location" && p.place) return { title: `${who} ${p.event === "leave" ? "salió de" : "llegó a"} ${p.place}`, body: "Tocá para ver el mapa." };
+  if (p.event === "remove_try") return { title: `${who} intentó quitar o apagar Chaski`, body: "Cerramos esa pantalla. Hablalo con calma." };
+  if (p.event === "shield_off") return { title: `Se apagó una protección en el celular de ${who}`, body: "Tocá para ver cuál." };
   if (p.event === "task_done") return { title: `${who} dice que ya hizo: ${p.title}`, body: `Tocá para aprobar ${p.minutes} minutos más.` };
   return null;
 }

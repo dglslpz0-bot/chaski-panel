@@ -131,10 +131,15 @@ function errorButton(ui, d, e) {
   }), { kind: "line" });
 }
 
-function statusText({ event: ev, title, minutes }) {
+const SHIELDS = { accessibility: "Se apagó la revisión de pantalla. Sin ella no se bloquean apps ni sitios.", notifications: "Se apagó la lectura de mensajes.",
+  dns: "Se quitó el filtro de sitios para adultos (DNS privado).", no_vpn: "Se conectó una VPN, que se salta el filtro de sitios.", admin: "Se quitó el permiso que dificulta desinstalar Chaski." };
+
+function statusText({ event: ev, title, minutes, what }) {
+  if (ev === "shield_off") return SHIELDS[what] || "Se apagó una protección de Chaski.";
   if (ev === "task_done") return `Tu hijo dice que ya hizo: ${title}. Aprobala en Tareas para darle ${minutes} minutos.`;
   return ({ paired: "El celular se enlazó y aceptó el consentimiento.", accessibility_on: "La revisión de pantalla se encendió.",
     updated: "Chaski se actualizó en el celular.", update_none: "El celular ya tiene la última versión de Chaski.",
+    remove_try: "Abrió la pantalla para quitar o apagar Chaski. La cerramos.", update_waiting: "La actualización espera un toque en el celular: abrí el aviso de Chaski y tocá Actualizar.",
     update_failed: "No se pudo actualizar Chaski en el celular.",
     accessibility_off: "La revisión de pantalla se apagó.", license_expired_released: "La suscripción venció y se quitaron los bloqueos." })[ev] || ev;
 }
